@@ -1,133 +1,121 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import Webcam from "react-webcam";
+import React, { useState, ChangeEvent } from "react";
 import { supabase } from "@/lib/supabase";
 import { v4 as uuidv4 } from 'uuid';
 
 export default function EscanerPage() {
-  const webcamRef = useRef<Webcam>(null);
-  const [foto, setFoto] = useState<string | null>(null);
+  const [fotoFormato, setFotoFormato] = useState<string | null>(null);
+  const [fotosEvidencia, setFotosEvidencia] = useState<string[]>([]);
   const [cargando, setCargando] = useState(false);
 
-  // --- 1. Lógica de IA (Gemini 2.5 Flash) ---
+  // --- 1. Lógica de IA ---
   const procesarConIA = async (base64Image: string) => {
     const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY;
     const url = `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
 
-    const prompt = `Analiza la imagen de este formulario de levantamiento de Dreieck.
-    Extrae los datos y devuelve UNICAMENTE un objeto JSON puro, sin bloques de código Markdown.
-    Si un campo está vacío en el papel, pon "".
+    const prompt = `Analiza este formulario de Dreieck.
+    Extrae los datos y devuelve UNICAMENTE un objeto JSON puro.
     Estructura:
     {
-      "folio": "texto",
-      "ticket": "texto",
-      "fecha": "YYYY-MM-DD",
-      "tecnico": "nombre",
-      "cliente": {"empresa": "nombre", "responsable": "nombre"},
-      "materiales": [{"nombre": "material", "cantidad": "valor", "unidad": "mts/pza"}],
-      "inmueble": {"plafon": "tipo", "altura": "valor", "muro": "tipo"},
-      "observaciones": "texto"
+      "folio": "", 
+      "ticket": "", 
+      "fecha": "", 
+      "tecnico": "",
+      "tipo_levantamiento": "",
+      "cliente": {
+        "empresa": "", 
+        "responsable": "",
+        "direccion": ""
+      },
+      "materiales": [{"nombre": "", "cantidad": "", "unidad": ""}],
+      "inmueble": {"plafon": "", "altura": "", "muro": ""},
+      "observaciones": ""
     }`;
 
     const body = {
       contents: [{
         parts: [{ text: prompt }, {
-          inline_data: {
-            mime_type: "image/jpeg",
-            data: base64Image.split(",")[1]
-          }
+          inline_data: { mime_type: "image/jpeg", data: base64Image.split(",")[1] }
         }]
       }],
-      generationConfig: {
-        temperature: 0.1
-      }
+      generationConfig: { temperature: 0.1 }
     };
 
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await response.json();
+    const textoRespuesta = data.candidates[0].content.parts[0].text;
+    const jsonLimpio = textoRespuesta.replace(/```json/g, "").replace(/```/g, "").trim();
+    return JSON.parse(jsonLimpio);
+  };
+
+  // --- 2. Manejo de Fotos de Evidencia ---
+  const manejarEvidencias = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      const filesArray = Array.from(e.target.files);
+      filesArray.forEach(file => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setFotosEvidencia(prev => [...prev, reader.result as string]);
+        };
+        reader.readAsDataURL(file);
       });
-
-      const data = await response.json();
-      if (data.error) throw new Error(data.error.message);
-
-      const textoRespuesta = data.candidates[0].content.parts[0].text;
-      
-      // Limpiamos por si la IA agrega ```json ... ```
-      const jsonLimpio = textoRespuesta
-        .replace(/```json/g, "")
-        .replace(/```/g, "")
-        .trim();
-        
-      return JSON.parse(jsonLimpio);
-    } catch (error: any) {
-      console.error("Error en IA:", error);
-      throw new Error("Error al leer documento: " + error.message);
     }
   };
 
-  // --- 2. Captura y Guardado ---
-  const capturarFoto = () => {
-    const imagenSrc = webcamRef.current?.getScreenshot();
-    if (imagenSrc) setFoto(imagenSrc);
-  };
-
-  const guardarLevantamiento = async () => {
-    if (!foto) return;
+  // --- 3. Guardado Completo Corregido ---
+  const guardarTodo = async () => {
+    if (!fotoFormato) return;
     setCargando(true);
     
     try {
-      // A. Digitalizar
-      const datos = await procesarConIA(foto);
-      // si la IA no encuentra informacion no sube la imagen 
-      if ((!datos.folio || datos.folio === "No disponible") &&
-        (!datos.cliente?.empresa || datos.cliente?.empresa === "No disponible")) {
-        throw new Error("No se detectó información válida en la imagen. Por favor, toma una foto más clara del documento.");
-      }
-      // B. Subir Imagen
-      const res = await fetch(foto);
-      const blob = await res.blob();
-      const fileName = `scan_${uuidv4()}.jpg`;
+      // A. Procesar Formato con IA
+      const datos = await procesarConIA(fotoFormato);
 
-      const { error: storageError } = await supabase.storage
-        .from('fotos-levantamientos')
-        .upload(fileName, blob);
+      // B. Subir Foto del Formato
+      const resF = await fetch(fotoFormato);
+      const blobF = await resF.blob();
+      const nameF = `formato_${uuidv4()}.jpg`;
+      await supabase.storage.from('fotos-levantamientos').upload(nameF, blobF);
+      const { data: { publicUrl: urlFormato } } = supabase.storage.from('fotos-levantamientos').getPublicUrl(nameF);
 
-      if (storageError) throw storageError;
+      // C. Subir Fotos de Evidencia
+      const urlsEvidencia = await Promise.all(fotosEvidencia.map(async (base64) => {
+        const res = await fetch(base64);
+        const blob = await res.blob();
+        const name = `evidencia_${uuidv4()}.jpg`;
+        await supabase.storage.from('fotos-levantamientos').upload(name, blob);
+        return supabase.storage.from('fotos-levantamientos').getPublicUrl(name).data.publicUrl;
+      }));
 
-      const { data: { publicUrl } } = supabase.storage
-        .from('fotos-levantamientos')
-        .getPublicUrl(fileName);
+      // D. Mapeo a las columnas exactas de tu Supabase
+      const { error } = await supabase.from('levantamientos').insert([{
+        folio: datos.folio || "S/F",
+        ticket: datos.ticket || "S/T",
+        fecha_reporte: datos.fecha || null,
+        tecnico_nombre: datos.tecnico || "Desconocido",
+        tipo_levantamiento: datos.tipo_levantamiento || "",
+        empresa_cliente: datos.cliente?.empresa || "Desconocido",
+        direccion_empresa: datos.cliente?.direccion || "",
+        responsable_cliente: datos.cliente?.responsable || "", // Corrección para que no sea NULL
+        materiales_json: datos.materiales || [],
+        detalles_inmueble: datos.inmueble || {}, // Corrección para que no sea NULL
+        observaciones: datos.observaciones || "", // Corrección para que no sea NULL
+        url_foto_original: urlFormato,
+        fotos_evidencia: urlsEvidencia,
+        estatus: "pendiente"
+      }]);
 
-      // C. Guardar en Base de Datos
-      const { error: dbError } = await supabase
-        .from('levantamientos')
-        .insert([{
-          folio: datos.folio || "S/F",
-          ticket: datos.ticket || "S/T",
-          fecha_reporte: datos.fecha || null,
-          tecnico_nombre: datos.tecnico || "Desconocido",
-          empresa_cliente: datos.cliente?.empresa || "Desconocido",
-          responsable_cliente: datos.cliente?.responsable || "",
-          materiales_json: datos.materiales || [],
-          detalles_inmueble: datos.inmueble || {},
-          observaciones: datos.observaciones || "",
-          url_foto_original: publicUrl,
-          estatus: "pendiente"
-        }]);
+      if (error) throw error;
+      
+      alert("✅ Reporte completo guardado exitosamente");
+      setFotoFormato(null); 
+      setFotosEvidencia([]);
 
-      if (dbError) throw dbError;
-
-      alert("✅ ¡Guardado en Supabase y digitalizado!");
-      setFoto(null);
-
-    } catch (error: any) {
-      alert("Error: " + error.message);
-    } finally {
-      setCargando(false);
+    } catch (e: any) { 
+      alert("Error: " + e.message); 
+    } finally { 
+      setCargando(false); 
     }
   };
 
@@ -136,44 +124,50 @@ export default function EscanerPage() {
       <header className="py-8">
         <h1 className="text-4xl font-black text-blue-500 italic">DREIECK AI</h1>
       </header>
+      
+      <main className="w-full max-w-md space-y-6">
+        {/* SECCIÓN 1: EL FORMATO (IA) */}
+        <div className="p-5 border-2 border-slate-800 rounded-[2rem] bg-slate-900 shadow-xl">
+          <p className="text-sm font-black text-blue-400 mb-3 tracking-widest">1. FOTO DEL FORMATO</p>
+          <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-slate-700 rounded-2xl cursor-pointer hover:bg-slate-800 transition-all">
+            <div className="flex flex-col items-center justify-center pt-5 pb-6">
+              <p className="text-xs text-slate-400">Tocar para escanear papel</p>
+            </div>
+            <input type="file" accept="image/*" capture="environment" onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                const reader = new FileReader();
+                reader.onloadend = () => setFotoFormato(reader.result as string);
+                reader.readAsDataURL(file);
+              }
+            }} className="hidden" />
+          </label>
+          {fotoFormato && <img src={fotoFormato} className="mt-4 w-full h-32 object-cover rounded-xl border-2 border-blue-500" />}
+        </div>
 
-      <main className="w-full max-w-md">
-        {!foto ? (
-          <div className="relative aspect-[3/4] rounded-[2.5rem] overflow-hidden border-4 border-slate-900 bg-black shadow-2xl">
-            <Webcam
-              audio={false}
-              ref={webcamRef}
-              screenshotFormat="image/jpeg"
-              videoConstraints={{ facingMode: "environment" }}
-              className="w-full h-full object-cover opacity-80"
-            />
-            <button 
-              onClick={capturarFoto}
-              className="absolute bottom-10 left-1/2 -translate-x-1/2 bg-blue-600 p-6 rounded-full border-4 border-slate-950 shadow-2xl"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-            </button>
-          </div>
-        ) : (
-          <div className="animate-in fade-in duration-500">
-            <div className="relative rounded-3xl overflow-hidden border-2 border-blue-500 shadow-2xl">
-              <img src={foto} alt="Captura" className="w-full h-auto" />
-              {cargando && (
-                <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center">
-                  <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
-                  <p className="text-blue-400 font-bold animate-pulse text-lg">Digitalizando...</p>
-                  <p className="text-slate-400 text-sm mt-2">Enviando a Supabase y Gemini 2.5</p>
-                </div>
-              )}
+        {/* SECCIÓN 2: EVIDENCIAS */}
+        <div className="p-5 border-2 border-slate-800 rounded-[2rem] bg-slate-900 shadow-xl">
+          <p className="text-sm font-black text-green-400 mb-3 tracking-widest">2. FOTOS DE EVIDENCIA</p>
+          <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-slate-700 rounded-2xl cursor-pointer hover:bg-slate-800 transition-all">
+            <div className="flex flex-col items-center justify-center pt-5 pb-6">
+              <p className="text-xs text-slate-400">Tocar para subir fotos del lugar</p>
             </div>
-            <div className="flex gap-4 mt-8">
-              <button disabled={cargando} onClick={() => setFoto(null)} className="flex-1 bg-slate-900 p-5 rounded-2xl font-bold text-slate-400">CANCELAR</button>
-              <button disabled={cargando} onClick={guardarLevantamiento} className="flex-1 bg-blue-600 p-5 rounded-2xl font-black shadow-lg">
-                {cargando ? "ESPERE..." : "CONFIRMAR ✨"}
-              </button>
-            </div>
+            <input type="file" accept="image/*" multiple onChange={manejarEvidencias} className="hidden" />
+          </label>
+          <div className="flex gap-2 mt-4 overflow-x-auto pb-2">
+            {fotosEvidencia.map((img, i) => (
+              <img key={i} src={img} className="h-16 w-16 flex-shrink-0 object-cover rounded-lg border border-slate-700" />
+            ))}
           </div>
-        )}
+        </div>
+
+        <button 
+          disabled={cargando || !fotoFormato} 
+          onClick={guardarTodo}
+          className="w-full bg-blue-600 hover:bg-blue-500 p-6 rounded-[1.5rem] font-black text-lg shadow-2xl transition-all disabled:opacity-30 disabled:grayscale"
+        >
+          {cargando ? "PROCESANDO REPORTE..." : "SUBIR TODO A SISTEMA ✨"}
+        </button>
       </main>
     </div>
   );
