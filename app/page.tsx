@@ -9,6 +9,31 @@ export default function EscanerPage() {
   const [fotosEvidencia, setFotosEvidencia] = useState<string[]>([]);
   const [cargando, setCargando] = useState(false);
 
+  // --- FUNCIÓN DE LIMPIEZA DE FECHA PARA EVITAR EL ERROR ---
+  const limpiarFecha = (fechaSucia: string) => {
+    if (!fechaSucia) return null;
+    try {
+      // Si la fecha viene como DD-MM-YY o DD/MM/YY
+      const partes = fechaSucia.split(/[-/]/);
+      if (partes.length === 3) {
+        let dia = partes[0].padStart(2, '0');
+        let mes = partes[1].padStart(2, '0');
+        let anio = partes[2];
+        
+        // Si el año viene de 2 dígitos (ej. 26), lo pasamos a 2026
+        if (anio.length === 2) anio = `20${anio}`;
+        
+        // Si el formato detectado parece ser DD-MM-YYYY, lo invertimos a YYYY-MM-DD
+        if (parseInt(dia) <= 31 && parseInt(mes) <= 12) {
+          return `${anio}-${mes}-${dia}`;
+        }
+      }
+      return fechaSucia; // Si ya viene bien, se queda igual
+    } catch (e) {
+      return null;
+    }
+  };
+
   // --- 1. Lógica de IA ---
   const procesarConIA = async (base64Image: string) => {
     const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY;
@@ -63,23 +88,20 @@ export default function EscanerPage() {
     }
   };
 
-  // --- 3. Guardado Completo Corregido ---
+  // --- 3. Guardado Completo ---
   const guardarTodo = async () => {
     if (!fotoFormato) return;
     setCargando(true);
     
     try {
-      // A. Procesar Formato con IA
       const datos = await procesarConIA(fotoFormato);
 
-      // B. Subir Foto del Formato
       const resF = await fetch(fotoFormato);
       const blobF = await resF.blob();
       const nameF = `formato_${uuidv4()}.jpg`;
       await supabase.storage.from('fotos-levantamientos').upload(nameF, blobF);
       const { data: { publicUrl: urlFormato } } = supabase.storage.from('fotos-levantamientos').getPublicUrl(nameF);
 
-      // C. Subir Fotos de Evidencia
       const urlsEvidencia = await Promise.all(fotosEvidencia.map(async (base64) => {
         const res = await fetch(base64);
         const blob = await res.blob();
@@ -88,19 +110,21 @@ export default function EscanerPage() {
         return supabase.storage.from('fotos-levantamientos').getPublicUrl(name).data.publicUrl;
       }));
 
-      // D. Mapeo a las columnas exactas de tu Supabase
+      // --- CAMBIO AQUÍ: Limpieza de la fecha antes de insertar ---
+      const fechaLimpia = limpiarFecha(datos.fecha);
+
       const { error } = await supabase.from('levantamientos').insert([{
         folio: datos.folio || "S/F",
         ticket: datos.ticket || "S/T",
-        fecha_reporte: datos.fecha || null,
+        fecha_reporte: fechaLimpia, // Usamos la fecha corregida
         tecnico_nombre: datos.tecnico || "Desconocido",
         tipo_levantamiento: datos.tipo_levantamiento || "",
         empresa_cliente: datos.cliente?.empresa || "Desconocido",
         direccion_empresa: datos.cliente?.direccion || "",
-        responsable_cliente: datos.cliente?.responsable || "", // Corrección para que no sea NULL
+        responsable_cliente: datos.cliente?.responsable || "",
         materiales_json: datos.materiales || [],
-        detalles_inmueble: datos.inmueble || {}, // Corrección para que no sea NULL
-        observaciones: datos.observaciones || "", // Corrección para que no sea NULL
+        detalles_inmueble: datos.inmueble || {},
+        observaciones: datos.observaciones || "",
         url_foto_original: urlFormato,
         fotos_evidencia: urlsEvidencia,
         estatus: "pendiente"
@@ -126,7 +150,6 @@ export default function EscanerPage() {
       </header>
       
       <main className="w-full max-w-md space-y-6">
-        {/* SECCIÓN 1: EL FORMATO (IA) */}
         <div className="p-5 border-2 border-slate-800 rounded-[2rem] bg-slate-900 shadow-xl">
           <p className="text-sm font-black text-blue-400 mb-3 tracking-widest">1. FOTO DEL FORMATO</p>
           <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-slate-700 rounded-2xl cursor-pointer hover:bg-slate-800 transition-all">
@@ -145,7 +168,6 @@ export default function EscanerPage() {
           {fotoFormato && <img src={fotoFormato} className="mt-4 w-full h-32 object-cover rounded-xl border-2 border-blue-500" />}
         </div>
 
-        {/* SECCIÓN 2: EVIDENCIAS */}
         <div className="p-5 border-2 border-slate-800 rounded-[2rem] bg-slate-900 shadow-xl">
           <p className="text-sm font-black text-green-400 mb-3 tracking-widest">2. FOTOS DE EVIDENCIA</p>
           <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-slate-700 rounded-2xl cursor-pointer hover:bg-slate-800 transition-all">
