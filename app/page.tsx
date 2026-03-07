@@ -132,7 +132,7 @@ export default function EscanerPage() {
 
       if (error) throw error;
       
-      alert("✅ Reporte completo guardado exitosamente");
+      alert("✅ Reporte guardado exitosamente");
       setFotoFormato(null); 
       setFotosEvidencia([]);
 
@@ -146,7 +146,7 @@ export default function EscanerPage() {
   return (
     <div className="flex flex-col items-center min-h-screen bg-slate-950 text-white p-4 font-sans">
       <header className="py-8">
-        <h1 className="text-4xl font-black text-blue-500 italic">DREIECK AI</h1>
+        <h1 className="text-4xl font-black text-blue-500 italic">MDREIECK AI</h1>
       </header>
       
       <main className="w-full max-w-md space-y-6">

@@ -44,14 +44,13 @@ export default function DashboardPage() {
     }
   }
 
-  // --- EXCEL ---
   const exportarExcel = () => {
     const datosFormateados = filtrados.map(reg => ({
       Folio: reg.folio,
       Ticket: reg.ticket,
       Fecha: reg.fecha_reporte,
       Empresa: reg.empresa_cliente,
-      Responsable: reg.responsable_cliente, // Corregido: Agregado responsable
+      Responsable: reg.responsable_cliente,
       Direccion: reg.direccion_empresa,
       Tecnico: reg.tecnico_nombre,
       Tipo: reg.tipo_levantamiento,
@@ -65,23 +64,33 @@ export default function DashboardPage() {
     XLSX.writeFile(libro, "Reporte_Dreieck_Admin.xlsx");
   };
 
-  // --- LÓGICA DE PDF REESTRUCTURADA ---
+  // --- LÓGICA DE PDF CON CORRECCIÓN DE ROTACIÓN ---
   const generarPDF = async (reg: any) => {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
 
-    const loadImage = (url: string) => {
+    // Función interna para enderezar imágenes mediante Canvas
+    const loadAndFixImage = (url: string): Promise<HTMLCanvasElement | null> => {
       return new Promise((resolve) => {
         const img = new Image();
         img.crossOrigin = "Anonymous";
         img.src = url;
-        img.onload = () => resolve(img);
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d");
+          canvas.width = img.width;
+          canvas.height = img.height;
+          if (ctx) {
+            ctx.drawImage(img, 0, 0);
+            resolve(canvas);
+          } else resolve(null);
+        };
         img.onerror = () => resolve(null);
       });
     };
 
-    // --- HOJA 1: DATOS Y OBSERVACIONES ---
+    // --- HOJA 1: DISEÑO DE DATOS ---
     doc.setFillColor(15, 23, 42); 
     doc.rect(0, 0, 210, 35, 'F');
     doc.setTextColor(59, 130, 246); 
@@ -91,59 +100,67 @@ export default function DashboardPage() {
     
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(10);
-    doc.text(`FOLIO: ${reg.folio}`, 145, 15);
-    doc.text(`TICKET: ${reg.ticket}`, 145, 22);
-    doc.text(`FECHA: ${reg.fecha_reporte}`, 145, 29);
+    doc.text(`FOLIO: ${reg.folio}`, 195, 18, { align: 'right' });
+    doc.text(`TICKET: ${reg.ticket}`, 195, 25, { align: 'right' });
 
     autoTable(doc, {
       startY: 45,
-      head: [['INFORMACIÓN GENERAL', '']],
+      head: [['CONCEPTO', 'DETALLE']],
       body: [
-        ['EMPRESA', reg.empresa_cliente],
-        ['RESPONSABLE', reg.responsable_cliente || 'No especificado'], // Corregido: Agregado al PDF
-        ['DIRECCIÓN', reg.direccion_empresa || 'N/A'],
+        ['CLIENTE / EMPRESA', reg.empresa_cliente],
+        ['RESPONSABLE', reg.responsable_cliente],
+        ['DIRECCIÓN', reg.direccion_empresa],
         ['TÉCNICO', reg.tecnico_nombre],
-        ['SERVICIO', reg.tipo_levantamiento || 'General'],
-        ['ESPECIFICACIONES', `Plafón: ${reg.detalles_inmueble?.plafon} | Altura: ${reg.detalles_inmueble?.altura}m | Muro: ${reg.detalles_inmueble?.muro}`],
+        ['FECHA', reg.fecha_reporte],
+        ['TIPO DE SERVICIO', reg.tipo_levantamiento],
       ],
       theme: 'striped',
       headStyles: { fillColor: [59, 130, 246] }
     });
 
-    const listaMat = reg.materiales_json?.map((m: any) => [m.nombre, m.cantidad, m.unidad]) || [];
-    autoTable(doc, {
-      startY: (doc as any).lastAutoTable.finalY + 10,
-      head: [['DESCRIPCIÓN DE MATERIAL', 'CANT.', 'UNIDAD']],
-      body: listaMat,
-      headStyles: { fillColor: [21, 128, 61] }
-    });
+    if (reg.materiales_json && reg.materiales_json.length > 0) {
+      autoTable(doc, {
+        startY: (doc as any).lastAutoTable.finalY + 10,
+        head: [['CANTIDAD', 'UNIDAD', 'MATERIAL / DESCRIPCIÓN']],
+        body: reg.materiales_json.map((m: any) => [m.cantidad, m.unidad, m.nombre]),
+        headStyles: { fillColor: [16, 185, 129] }
+      });
+    }
 
-    const yFinal = (doc as any).lastAutoTable.finalY + 15;
+    const finalY = (doc as any).lastAutoTable.finalY + 15;
+    doc.setFontSize(12);
     doc.setTextColor(30);
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "bold");
-    doc.text("OBSERVACIONES DE CAMPO:", 15, yFinal);
-    doc.setFont("helvetica", "normal");
+    doc.text("OBSERVACIONES:", 15, finalY);
     doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
     const splitObs = doc.splitTextToSize(reg.observaciones || "Sin observaciones adicionales.", 180);
-    doc.text(splitObs, 15, yFinal + 7);
+    doc.text(splitObs, 15, finalY + 7);
 
-    // --- HOJA 2: FORMATO ORIGINAL (FULL PAGE) ---
+    // --- HOJA 2: FORMATO ORIGINAL (CORREGIDO) ---
     if (reg.url_foto_original) {
       doc.addPage();
-      const img: any = await loadImage(reg.url_foto_original);
-      if (img) {
-        doc.addImage(img, 'JPEG', 10, 15, pageWidth - 20, pageHeight - 30);
+      const fixedImg = await loadAndFixImage(reg.url_foto_original);
+      if (fixedImg) {
+        const ratio = fixedImg.width / fixedImg.height;
+        let imgW = pageWidth - 20;
+        let imgH = imgW / ratio;
+        if (imgH > pageHeight - 40) {
+          imgH = pageHeight - 40;
+          imgW = imgH * ratio;
+        }
+        doc.addImage(fixedImg, 'JPEG', (pageWidth - imgW) / 2, 25, imgW, imgH);
         doc.setFontSize(10);
-        doc.text("DOCUMENTO DE LEVANTAMIENTO", pageWidth / 2, 10, { align: 'center' });
+        doc.setTextColor(100);
+        doc.text("DOCUMENTO DE LEVANTAMIENTO", pageWidth / 2, 15, { align: 'center' });
       }
     }
 
-    // --- HOJA 3+: EVIDENCIAS (6 POR HOJA) ---
+    // --- HOJA 3+: EVIDENCIAS (CORREGIDAS) ---
     if (reg.fotos_evidencia && reg.fotos_evidencia.length > 0) {
       doc.addPage();
       doc.setFontSize(12);
       doc.setFont("helvetica", "bold");
+      doc.setTextColor(30);
       doc.text("EVIDENCIAS FOTOGRÁFICAS DE SITIO", 15, 15);
 
       let xPos = [15, 110]; 
@@ -155,12 +172,11 @@ export default function DashboardPage() {
           doc.addPage();
           count = 0;
         }
-
-        const img: any = await loadImage(url);
-        if (img) {
+        const fixedEvid = await loadAndFixImage(url);
+        if (fixedEvid) {
           const col = count % 2;
           const row = Math.floor(count / 2) % 3;
-          doc.addImage(img, 'JPEG', xPos[col], yPos[row], 85, 80);
+          doc.addImage(fixedEvid, 'JPEG', xPos[col], yPos[row], 85, 80);
           count++;
         }
       }
@@ -180,7 +196,7 @@ export default function DashboardPage() {
         {/* Header */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
           <div>
-            <h1 className="text-3xl font-black text-blue-500 italic">DREIECK ADMIN</h1>
+            <h1 className="text-3xl font-black text-blue-500 italic">MDREIECK ADMIN</h1>
             <p className="text-slate-500 text-sm">Panel de Control de Levantamientos</p>
           </div>
           <div className="flex gap-3 w-full md:w-auto">
@@ -237,7 +253,6 @@ export default function DashboardPage() {
       {registroSeleccionado && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 w-full max-w-4xl max-h-[90vh] rounded-3xl overflow-hidden flex flex-col shadow-2xl">
-            
             <div className="p-6 border-b border-slate-800 flex justify-between items-center bg-slate-800/30">
               <div>
                 <h2 className="text-2xl font-black text-blue-500 italic uppercase">Levantamiento Técnico</h2>
@@ -263,7 +278,6 @@ export default function DashboardPage() {
                       <p className="text-slate-500 text-[10px] uppercase font-bold">Empresa</p>
                       <p className="text-lg font-bold text-white">{registroSeleccionado.empresa_cliente || "No especificado"}</p>
                     </div>
-                    {/* Corregido: Agregado Nombre del Responsable en el modal */}
                     <div>
                       <p className="text-slate-500 text-[10px] uppercase font-bold">Nombre del Cliente / Responsable</p>
                       <p className="text-md font-semibold text-slate-200">{registroSeleccionado.responsable_cliente || "No especificado"}</p>
