@@ -110,13 +110,12 @@ export default function EscanerPage() {
         return supabase.storage.from('fotos-levantamientos').getPublicUrl(name).data.publicUrl;
       }));
 
-      // --- CAMBIO AQUÍ: Limpieza de la fecha antes de insertar ---
       const fechaLimpia = limpiarFecha(datos.fecha);
 
       const { error } = await supabase.from('levantamientos').insert([{
         folio: datos.folio || "S/F",
         ticket: datos.ticket || "S/T",
-        fecha_reporte: fechaLimpia, // Usamos la fecha corregida
+        fecha_reporte: fechaLimpia,
         tecnico_nombre: datos.tecnico || "Desconocido",
         tipo_levantamiento: datos.tipo_levantamiento || "",
         empresa_cliente: datos.cliente?.empresa || "Desconocido",
@@ -156,7 +155,8 @@ export default function EscanerPage() {
             <div className="flex flex-col items-center justify-center pt-5 pb-6">
               <p className="text-xs text-slate-400">Tocar para escanear papel</p>
             </div>
-            <input type="file" accept="image/*" capture="environment" onChange={(e) => {
+            {/* CAMBIO REALIZADO: Se eliminó capture="environment" para permitir selección de galería */}
+            <input type="file" accept="image/*" onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) {
                 const reader = new FileReader();
